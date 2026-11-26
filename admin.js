@@ -1,4 +1,3 @@
-// V29.13 - manuelle Wartelistenaufnahme.
 // V29.10 - zweite automatische Zahlungserinnerung 2 Tage vor Zahlungsfrist.
 (() => {
   'use strict';
@@ -793,74 +792,6 @@
     finally { button.disabled=false; button.textContent='Manuelle Buchung speichern'; }
   }
 
-  // V29.13: separate Aufnahme ohne Buchung oder Verfuegbarkeitsaenderung.
-  let manualWaitlistBasarId = null, savingManualWaitlist = false;
-  function openManualWaitlist() {
-    const basar = basare.find(b => b.id === selectedBasarId);
-    if (!basar) return showError('dashboardError','Bitte zuerst einen Basar auswählen.');
-    manualWaitlistBasarId = basar.id;
-    clearError('manualWaitlistError');
-    $('manualWaitlistForm').reset();
-    $('manualWaitlistBasarName').textContent = `${basar.name} · ${formatDate(basar.veranstaltungsdatum)}`;
-    const areas = basar.verkaufsbereiche === 'kinder' ? [['kinder','Kinder']] : basar.verkaufsbereiche === 'erwachsene' ? [['erwachsene','Erwachsene']] : basar.verkaufsbereiche === 'beide' ? [['kinder','Kinder'],['erwachsene','Erwachsene']] : [];
-    $('waitlistArea').innerHTML = areas.map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
-    const payments = [];
-    if (profileSnapshot?.ueberweisung_aktiv && profileSnapshot?.iban?.trim()) payments.push(['ueberweisung','Überweisung']);
-    if (profileSnapshot?.paypal_link_aktiv && profileSnapshot?.paypal_link?.trim()) payments.push(['paypal_link','PayPal-Link']);
-    $('waitlistPayment').innerHTML = payments.map(([value,label])=>`<option value="${value}">${label}</option>`).join('');
-    $('saveManualWaitlistButton').disabled = !payments.length || !areas.length;
-    if (!payments.length) showError('manualWaitlistError','Bitte zuerst Überweisung oder PayPal-Link im Veranstalterprofil einrichten. Diese Zahlungsart wird später beim Nachrücken verwendet.');
-    $('manualWaitlistModal').classList.remove('hidden');
-    $('waitlistFirstName').focus();
-  }
-  function closeManualWaitlist() {
-    if (savingManualWaitlist) return;
-    $('manualWaitlistModal').classList.add('hidden');
-    manualWaitlistBasarId = null;
-    $('openManualWaitlistButton').focus();
-  }
-  async function saveManualWaitlist(event) {
-    event.preventDefault();
-    if (savingManualWaitlist) return;
-    clearError('manualWaitlistError');
-    if (!$('manualWaitlistForm').reportValidity()) return;
-    if (!manualWaitlistBasarId) return showError('manualWaitlistError','Bitte den Basar erneut auswählen.');
-    const first = $('waitlistFirstName').value.trim(), last = $('waitlistLastName').value.trim();
-    if (!first || !last) return showError('manualWaitlistError','Bitte Vor- und Nachname eintragen.');
-    const tables = Number($('waitlistTables').value);
-    if (!Number.isInteger(tables) || tables < 1 || tables > 3) return showError('manualWaitlistError','Bitte 1 bis 3 Tische auswählen.');
-    const payload = {
-      p_basar_id:manualWaitlistBasarId, p_anzahl_tische:tables,
-      p_verkaufsbereich:$('waitlistArea').value, p_kuchenspende:$('waitlistCake').value==='true',
-      p_vorname:first, p_nachname:last, p_email:$('waitlistEmail').value.trim(),
-      p_telefon:$('waitlistPhone').value.trim(), p_zahlungsart:$('waitlistPayment').value,
-      p_strasse:'', p_hausnummer:'', p_plz:'', p_ort:''
-    };
-    const button = $('saveManualWaitlistButton');
-    savingManualWaitlist = true; button.disabled = true; button.textContent = 'Wird gespeichert …';
-    let saved = null;
-    try {
-      const {data,error} = await supabase.rpc('create_manual_waitlist_entry',payload);
-      if (error) throw error;
-      saved = (Array.isArray(data) ? data[0] : data) || {};
-    } catch (error) {
-      showError('manualWaitlistError',humanizeError(error));
-    } finally {
-      savingManualWaitlist = false; button.disabled = false; button.textContent = 'Auf Warteliste setzen';
-    }
-    if (!saved) return;
-    closeManualWaitlist();
-    // Aufnahme ist abgeschlossen; ein Ladefehler darf keine erneute Aufnahme nahelegen.
-    try { await loadBookings(); } catch (error) { showError('waitlistError',`Eintrag gespeichert. Bitte die Ansicht aktualisieren. ${humanizeError(error)}`); }
-    window.alert(`Wartelisteneintrag ${saved.wartelisten_nummer || ''} gespeichert. Position im gewählten Bereich: ${saved.position ?? 'siehe Liste'}.\nEs wurde kein Tisch reserviert und keine E-Mail versendet.`);
-  }
-  $('openManualWaitlistButton').addEventListener('click',openManualWaitlist);
-  $('closeManualWaitlistButton').addEventListener('click',closeManualWaitlist);
-  $('cancelManualWaitlistButton').addEventListener('click',closeManualWaitlist);
-  $('manualWaitlistForm').addEventListener('submit',saveManualWaitlist);
-  document.addEventListener('click',event=>{if(event.target===$('manualWaitlistModal'))closeManualWaitlist();});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape' && !$('manualWaitlistModal').classList.contains('hidden'))closeManualWaitlist();});
-
   function waitlistFreeForArea(area) {
     const basar = basare.find(b=>Number(b.id)===Number(selectedBasarId));
     if (!basar) return 0;
@@ -874,11 +805,32 @@
     return Math.max(0,Number(basar.max_tische||0)-totalBooked);
   }
 
+  function updateNachrueckerRuleFields() {
+    const mode = $('nachrueckerKurzfristigModus')?.value || 'feste_frist';
+    $('nachrueckerFixTageVorherField')?.classList.toggle('hidden', mode !== 'feste_frist');
+    $('nachrueckerFixUhrzeitField')?.classList.toggle('hidden', mode !== 'feste_frist');
+    $('nachrueckerKurzfristigStundenField')?.classList.toggle('hidden', mode !== 'stunden');
+    $('nachrueckerFallbackField')?.classList.toggle('hidden', mode === 'vor_ort');
+  }
+
+  function nachrueckerRuleSummary(basar) {
+    if (!basar) return 'Nachrückregel wird aus den Basar-Einstellungen übernommen.';
+    const standard = Number(basar.nachruecker_standard_stunden ?? 48);
+    const ab = Number(basar.nachruecker_kurzfristig_ab_tage ?? 2);
+    const mode = basar.nachruecker_kurzfristig_modus || 'feste_frist';
+    let shortText = '';
+    if (mode === 'vor_ort') shortText = 'Zahlung vor Ort';
+    else if (mode === 'stunden') shortText = `${Number(basar.nachruecker_kurzfristig_stunden ?? 12)} Stunden nach dem Nachrücken`;
+    else shortText = `${Number(basar.nachruecker_feste_tage_vorher ?? 1) === 1 ? 'Vortag' : `${Number(basar.nachruecker_feste_tage_vorher ?? 1)} Tage vorher`} um ${String(basar.nachruecker_feste_uhrzeit || '12:00').slice(0,5)} Uhr`;
+    const fallback = mode === 'vor_ort' ? '' : ((basar.nachruecker_fallback || 'vor_ort') === 'vor_ort' ? ' · falls Frist nicht mehr möglich: Zahlung vor Ort' : ' · falls Frist nicht mehr möglich: kein Nachrücken');
+    return `Normal: ${standard} Std. · ab ${ab} Tag${ab===1?'':'en'} vorher: ${shortText}${fallback}`;
+  }
+
   function waitlistStatusLabel(row) {
     if (row.status==='wartet') return 'Wartet';
-    if (row.status==='angebot') return 'Angebot · 48 Std.';
+    if (row.status==='angebot') return row.nachruecker_zahlungsfrist_at ? 'Nachgerückt · Frist läuft' : 'Nachgerückt · Zahlung vor Ort';
     if (row.status==='gebucht') return 'Gebucht / bezahlt';
-    if (row.status==='abgelaufen') return '48-Stunden-Frist abgelaufen';
+    if (row.status==='abgelaufen') return 'Zahlungsfrist abgelaufen';
     if (row.status==='storniert') return 'Buchung storniert';
     if (row.status==='entfernt') return 'Entfernt';
     return row.status || '—';
@@ -889,6 +841,8 @@
     if (!rows) return;
     const waiting = waitlist.filter(w=>w.status==='wartet').length;
     if ($('waitlistResultCount')) $('waitlistResultCount').textContent = `${waiting} wartend · ${waitlist.length} insgesamt`;
+    const ruleSummary = $('waitlistRuleSummary');
+    if (ruleSummary) ruleSummary.innerHTML = `<strong>Nachrückregel:</strong> ${escapeHtml(nachrueckerRuleSummary(basare.find(b=>Number(b.id)===Number(selectedBasarId))))}. Zeitgebundene Nachrückbuchungen laufen nach Fristablauf automatisch ab.`;
     if (!waitlist.length) { rows.innerHTML='<tr><td colspan="9">Noch niemand auf der Warteliste.</td></tr>'; return; }
     rows.innerHTML = waitlist.map(w=>{
       const free = waitlistFreeForArea(w.verkaufsbereich);
@@ -911,9 +865,13 @@
     if (!row) return;
     const free = waitlistFreeForArea(row.verkaufsbereich);
     if (Number(row.anzahl_tische||0) > free) return window.alert(`Aktuell sind nur ${free} passende Tische frei. Dieser Eintrag benötigt ${row.anzahl_tische}.`);
+    const basar = basare.find(b=>Number(b.id)===Number(selectedBasarId));
     if (!window.confirm(`${row.vorname} ${row.nachname} jetzt nachrücken lassen?
 
-Es entsteht eine verbindliche Buchung. Der Kunde erhält eine E-Mail mit Vertrag und hat ab jetzt exakt 48 Stunden Zeit zu zahlen.`)) return;
+Es entsteht eine verbindliche Buchung.
+Zahlungsregel: ${nachrueckerRuleSummary(basar)}
+
+Die tatsächlich angewendete Frist wird serverseitig berechnet und anschließend angezeigt.`)) return;
     try {
       const { data, error } = await supabase.rpc('promote_waitlist_entry', { p_warteliste_id: row.id });
       if (error) throw error;
@@ -924,10 +882,15 @@ Es entsteht eine verbindliche Buchung. Der Kunde erhält eine E-Mail mit Vertrag
         console.error(emailError || emailData?.error);
         window.alert(`Nachrückbuchung ${result.buchungsnummer} wurde angelegt. Die E-Mail konnte jedoch nicht automatisch versendet werden. Bitte öffne die Buchung und sende die Bestätigung erneut.`);
       } else {
+        const paymentLine = Number(result.preis || 0) <= 0
+          ? 'Keine Zahlung erforderlich (kostenfrei).'
+          : result.nachruecker_zahlungsfrist_at
+            ? `Zahlungsfrist: ${formatDateTime(result.nachruecker_zahlungsfrist_at)}`
+            : 'Zahlung: vor Ort beim Basar.';
         window.alert(`${row.vorname} ${row.nachname} ist nachgerückt.
 
 Buchung: ${result.buchungsnummer}
-Zahlungsfrist: ${formatDateTime(result.nachruecker_zahlungsfrist_at)}
+${paymentLine}
 Die Bestätigung wurde per E-Mail versendet.`);
       }
       await loadBookings(); await loadDashboardOverview();
@@ -1416,8 +1379,10 @@ ${humanizeError(error)}`);
     }
   }
 
-  function startNewBasar(){ clearError('basarError'); $('basarForm').reset(); $('basarId').value=''; $('basarFormTitle').textContent='Neuen Basar anlegen'; $('basarBereiche').value='beide'; $('kontingentModus').value='gemeinsam'; $('basarTische').value='50'; $('basarTischeKinder').value='30'; $('basarTischeErwachsene').value='20'; $('preis1Tisch').value='12.00'; $('preis2Tische').value='20.00'; $('preis3Tische').value='25.00'; $('kuchenrabatt').value='4.00'; $('zahlungsfristTage').value='14'; $('kurzfristigAbTage').value='14'; $('kurzfristigeZahlungsfristTage').value='3'; $('stornofristTage').value='14'; $('kuchennachgebuehr').value='10.00'; $('uebertragungErlaubt').value='true'; $('basarAdresse').value=''; $('aufbauVon').value=''; $('aufbauBis').value=''; $('verkaufVon').value=''; $('verkaufBis').value=''; $('erlaubteWaren').value=''; $('kleiderstaenderErlaubt').value=''; $('zusatzplatzErlaubt').value=''; $('standregeln').value=''; $('zusatzregeln').value=''; $('basarAktiv').value='true'; $('basarPublished').checked=false; updateBasarCapacityFields(); updatePublicationControls(); $('basarFormCard').classList.remove('hidden'); resetBasarFormDirty(); $('basarFormCard').scrollIntoView({behavior:'smooth',block:'start'}); }
-  function editBasar(b){ clearError('basarError'); $('basarId').value=b.id; $('basarName').value=b.name||''; $('basarOrt').value=b.ort||''; $('basarPlz').value=b.plz||''; $('basarStadt').value=b.stadt||''; $('basarDatum').value=b.veranstaltungsdatum||''; $('basarBereiche').value=b.verkaufsbereiche||'beide'; $('kontingentModus').value=b.kontingent_modus||'gemeinsam'; $('basarTische').value=b.max_tische||''; $('basarTischeKinder').value=Number(b.max_tische_kinder||0) || ''; $('basarTischeErwachsene').value=Number(b.max_tische_erwachsene||0) || ''; $('preis1Tisch').value=Number(b.preis_1_tisch ?? 12).toFixed(2); $('preis2Tische').value=Number(b.preis_2_tische ?? 20).toFixed(2); $('preis3Tische').value=Number(b.preis_3_tische ?? 25).toFixed(2); $('kuchenrabatt').value=Number(b.kuchenrabatt ?? 4).toFixed(2); $('zahlungsfristTage').value=Number(b.zahlungsfrist_tage ?? 14); $('kurzfristigAbTage').value=Number(b.kurzfristig_ab_tage ?? 14); $('kurzfristigeZahlungsfristTage').value=Number(b.kurzfristige_zahlungsfrist_tage ?? 3); $('stornofristTage').value=Number(b.stornofrist_tage ?? 14); $('kuchennachgebuehr').value=Number(b.kuchennachgebuehr ?? 10).toFixed(2); $('uebertragungErlaubt').value=String(b.uebertragung_erlaubt ?? true); $('basarAdresse').value=b.veranstaltungsadresse||''; $('aufbauVon').value=(b.aufbau_von||'').slice(0,5); $('aufbauBis').value=(b.aufbau_bis||'').slice(0,5); $('verkaufVon').value=(b.verkauf_von||'').slice(0,5); $('verkaufBis').value=(b.verkauf_bis||'').slice(0,5); $('erlaubteWaren').value=b.erlaubte_waren||''; $('kleiderstaenderErlaubt').value=b.kleiderstaender_erlaubt===true?'true':b.kleiderstaender_erlaubt===false?'false':''; $('zusatzplatzErlaubt').value=b.zusaetzlicher_platz_erlaubt===true?'true':b.zusaetzlicher_platz_erlaubt===false?'false':''; $('standregeln').value=b.standregeln||''; $('zusatzregeln').value=b.zusatzregeln || ''; $('basarAktiv').value=String(!!b.aktiv); $('basarPublished').checked=!!b.veroeffentlicht; updateBasarCapacityFields(); updatePublicationControls(); $('basarFormTitle').textContent='Basar bearbeiten'; $('basarFormCard').classList.remove('hidden'); resetBasarFormDirty(); $('basarFormCard').scrollIntoView({behavior:'smooth',block:'start'}); }
+  $('nachrueckerKurzfristigModus')?.addEventListener('change', updateNachrueckerRuleFields);
+
+  function startNewBasar(){ clearError('basarError'); $('basarForm').reset(); $('basarId').value=''; $('basarFormTitle').textContent='Neuen Basar anlegen'; $('basarBereiche').value='beide'; $('kontingentModus').value='gemeinsam'; $('basarTische').value='50'; $('basarTischeKinder').value='30'; $('basarTischeErwachsene').value='20'; $('preis1Tisch').value='12.00'; $('preis2Tische').value='20.00'; $('preis3Tische').value='25.00'; $('kuchenrabatt').value='4.00'; $('zahlungsfristTage').value='14'; $('kurzfristigAbTage').value='14'; $('kurzfristigeZahlungsfristTage').value='3'; $('nachrueckerStandardStunden').value='48'; $('nachrueckerKurzfristigAbTage').value='2'; $('nachrueckerKurzfristigModus').value='feste_frist'; $('nachrueckerFixTageVorher').value='1'; $('nachrueckerFixUhrzeit').value='12:00'; $('nachrueckerKurzfristigStunden').value='12'; $('nachrueckerFallback').value='vor_ort'; $('stornofristTage').value='14'; $('kuchennachgebuehr').value='10.00'; $('uebertragungErlaubt').value='true'; $('basarAdresse').value=''; $('aufbauVon').value=''; $('aufbauBis').value=''; $('verkaufVon').value=''; $('verkaufBis').value=''; $('erlaubteWaren').value=''; $('kleiderstaenderErlaubt').value=''; $('zusatzplatzErlaubt').value=''; $('standregeln').value=''; $('zusatzregeln').value=''; $('basarAktiv').value='true'; $('basarPublished').checked=false; updateBasarCapacityFields(); updateNachrueckerRuleFields(); updatePublicationControls(); $('basarFormCard').classList.remove('hidden'); resetBasarFormDirty(); $('basarFormCard').scrollIntoView({behavior:'smooth',block:'start'}); }
+  function editBasar(b){ clearError('basarError'); $('basarId').value=b.id; $('basarName').value=b.name||''; $('basarOrt').value=b.ort||''; $('basarPlz').value=b.plz||''; $('basarStadt').value=b.stadt||''; $('basarDatum').value=b.veranstaltungsdatum||''; $('basarBereiche').value=b.verkaufsbereiche||'beide'; $('kontingentModus').value=b.kontingent_modus||'gemeinsam'; $('basarTische').value=b.max_tische||''; $('basarTischeKinder').value=Number(b.max_tische_kinder||0) || ''; $('basarTischeErwachsene').value=Number(b.max_tische_erwachsene||0) || ''; $('preis1Tisch').value=Number(b.preis_1_tisch ?? 12).toFixed(2); $('preis2Tische').value=Number(b.preis_2_tische ?? 20).toFixed(2); $('preis3Tische').value=Number(b.preis_3_tische ?? 25).toFixed(2); $('kuchenrabatt').value=Number(b.kuchenrabatt ?? 4).toFixed(2); $('zahlungsfristTage').value=Number(b.zahlungsfrist_tage ?? 14); $('kurzfristigAbTage').value=Number(b.kurzfristig_ab_tage ?? 14); $('kurzfristigeZahlungsfristTage').value=Number(b.kurzfristige_zahlungsfrist_tage ?? 3); $('nachrueckerStandardStunden').value=Number(b.nachruecker_standard_stunden ?? 48); $('nachrueckerKurzfristigAbTage').value=Number(b.nachruecker_kurzfristig_ab_tage ?? 2); $('nachrueckerKurzfristigModus').value=b.nachruecker_kurzfristig_modus || 'feste_frist'; $('nachrueckerFixTageVorher').value=Number(b.nachruecker_feste_tage_vorher ?? 1); $('nachrueckerFixUhrzeit').value=String(b.nachruecker_feste_uhrzeit || '12:00').slice(0,5); $('nachrueckerKurzfristigStunden').value=Number(b.nachruecker_kurzfristig_stunden ?? 12); $('nachrueckerFallback').value=b.nachruecker_fallback || 'vor_ort'; $('stornofristTage').value=Number(b.stornofrist_tage ?? 14); $('kuchennachgebuehr').value=Number(b.kuchennachgebuehr ?? 10).toFixed(2); $('uebertragungErlaubt').value=String(b.uebertragung_erlaubt ?? true); $('basarAdresse').value=b.veranstaltungsadresse||''; $('aufbauVon').value=(b.aufbau_von||'').slice(0,5); $('aufbauBis').value=(b.aufbau_bis||'').slice(0,5); $('verkaufVon').value=(b.verkauf_von||'').slice(0,5); $('verkaufBis').value=(b.verkauf_bis||'').slice(0,5); $('erlaubteWaren').value=b.erlaubte_waren||''; $('kleiderstaenderErlaubt').value=b.kleiderstaender_erlaubt===true?'true':b.kleiderstaender_erlaubt===false?'false':''; $('zusatzplatzErlaubt').value=b.zusaetzlicher_platz_erlaubt===true?'true':b.zusaetzlicher_platz_erlaubt===false?'false':''; $('standregeln').value=b.standregeln||''; $('zusatzregeln').value=b.zusatzregeln || ''; $('basarAktiv').value=String(!!b.aktiv); $('basarPublished').checked=!!b.veroeffentlicht; updateBasarCapacityFields(); updateNachrueckerRuleFields(); updatePublicationControls(); $('basarFormTitle').textContent='Basar bearbeiten'; $('basarFormCard').classList.remove('hidden'); resetBasarFormDirty(); $('basarFormCard').scrollIntoView({behavior:'smooth',block:'start'}); }
 
   async function saveBasar(event) {
     event.preventDefault(); clearError('basarError'); const id=$('basarId').value?Number($('basarId').value):null;
@@ -1426,11 +1391,16 @@ ${humanizeError(error)}`);
     const childrenTables=split?Number($('basarTischeKinder').value):null;
     const adultsTables=split?Number($('basarTischeErwachsene').value):null;
     const totalTables=split?(childrenTables+adultsTables):Number($('basarTische').value);
-    const payload={name:$('basarName').value.trim(),ort:$('basarOrt').value.trim()||null,plz:$('basarPlz').value.trim()||null,stadt:$('basarStadt').value.trim()||null,veranstaltungsdatum:$('basarDatum').value,max_tische:totalTables,verkaufsbereiche:areas,kontingent_modus:split?'getrennt':'gemeinsam',max_tische_kinder:split?childrenTables:null,max_tische_erwachsene:split?adultsTables:null,preis_1_tisch:Number($('preis1Tisch').value),preis_2_tische:Number($('preis2Tische').value),preis_3_tische:Number($('preis3Tische').value),kuchenrabatt:Number($('kuchenrabatt').value),zahlungsfrist_tage:Number($('zahlungsfristTage').value),kurzfristig_ab_tage:Number($('kurzfristigAbTage').value),kurzfristige_zahlungsfrist_tage:Number($('kurzfristigeZahlungsfristTage').value),stornofrist_tage:Number($('stornofristTage').value),kuchennachgebuehr:Number($('kuchennachgebuehr').value),uebertragung_erlaubt:$('uebertragungErlaubt').value==='true',veranstaltungsadresse:$('basarAdresse').value.trim()||null,aufbau_von:$('aufbauVon').value||null,aufbau_bis:$('aufbauBis').value||null,verkauf_von:$('verkaufVon').value||null,verkauf_bis:$('verkaufBis').value||null,erlaubte_waren:$('erlaubteWaren').value.trim()||null,kleiderstaender_erlaubt:$('kleiderstaenderErlaubt').value===''?null:$('kleiderstaenderErlaubt').value==='true',zusaetzlicher_platz_erlaubt:$('zusatzplatzErlaubt').value===''?null:$('zusatzplatzErlaubt').value==='true',standregeln:$('standregeln').value.trim()||null,zusatzregeln:$('zusatzregeln').value.trim()||null,aktiv:$('basarAktiv').value==='true',veroeffentlicht:$('basarPublished').checked,veranstalter_id:currentUser.id};
+    const payload={name:$('basarName').value.trim(),ort:$('basarOrt').value.trim()||null,plz:$('basarPlz').value.trim()||null,stadt:$('basarStadt').value.trim()||null,veranstaltungsdatum:$('basarDatum').value,max_tische:totalTables,verkaufsbereiche:areas,kontingent_modus:split?'getrennt':'gemeinsam',max_tische_kinder:split?childrenTables:null,max_tische_erwachsene:split?adultsTables:null,preis_1_tisch:Number($('preis1Tisch').value),preis_2_tische:Number($('preis2Tische').value),preis_3_tische:Number($('preis3Tische').value),kuchenrabatt:Number($('kuchenrabatt').value),zahlungsfrist_tage:Number($('zahlungsfristTage').value),kurzfristig_ab_tage:Number($('kurzfristigAbTage').value),kurzfristige_zahlungsfrist_tage:Number($('kurzfristigeZahlungsfristTage').value),nachruecker_standard_stunden:Number($('nachrueckerStandardStunden').value),nachruecker_kurzfristig_ab_tage:Number($('nachrueckerKurzfristigAbTage').value),nachruecker_kurzfristig_modus:$('nachrueckerKurzfristigModus').value,nachruecker_feste_tage_vorher:Number($('nachrueckerFixTageVorher').value),nachruecker_feste_uhrzeit:$('nachrueckerFixUhrzeit').value,nachruecker_kurzfristig_stunden:Number($('nachrueckerKurzfristigStunden').value),nachruecker_fallback:$('nachrueckerFallback').value,stornofrist_tage:Number($('stornofristTage').value),kuchennachgebuehr:Number($('kuchennachgebuehr').value),uebertragung_erlaubt:$('uebertragungErlaubt').value==='true',veranstaltungsadresse:$('basarAdresse').value.trim()||null,aufbau_von:$('aufbauVon').value||null,aufbau_bis:$('aufbauBis').value||null,verkauf_von:$('verkaufVon').value||null,verkauf_bis:$('verkaufBis').value||null,erlaubte_waren:$('erlaubteWaren').value.trim()||null,kleiderstaender_erlaubt:$('kleiderstaenderErlaubt').value===''?null:$('kleiderstaenderErlaubt').value==='true',zusaetzlicher_platz_erlaubt:$('zusatzplatzErlaubt').value===''?null:$('zusatzplatzErlaubt').value==='true',standregeln:$('standregeln').value.trim()||null,zusatzregeln:$('zusatzregeln').value.trim()||null,aktiv:$('basarAktiv').value==='true',veroeffentlicht:$('basarPublished').checked,veranstalter_id:currentUser.id};
     if(!payload.name||!payload.veranstaltungsdatum||!Number.isInteger(payload.max_tische)||payload.max_tische<1)return showError('basarError','Bitte Name, Datum und eine gültige Tischanzahl ausfüllen.');
     if(split && (!Number.isInteger(childrenTables)||childrenTables<1||!Number.isInteger(adultsTables)||adultsTables<1))return showError('basarError','Bitte für Kinder und Erwachsene jeweils mindestens 1 Tisch festlegen.');
     if([payload.preis_1_tisch,payload.preis_2_tische,payload.preis_3_tische,payload.kuchenrabatt,payload.kuchennachgebuehr].some(v=>!Number.isFinite(v)||v<0))return showError('basarError','Bitte gültige Preise und Gebühren eingeben.');
     if([payload.zahlungsfrist_tage,payload.kurzfristig_ab_tage,payload.kurzfristige_zahlungsfrist_tage,payload.stornofrist_tage].some(v=>!Number.isInteger(v)||v<0||v>365))return showError('basarError','Bitte gültige Fristen zwischen 0 und 365 Tagen eingeben.');
+    if(!Number.isInteger(payload.nachruecker_standard_stunden)||payload.nachruecker_standard_stunden<1||payload.nachruecker_standard_stunden>336)return showError('basarError','Die normale Nachrückfrist muss zwischen 1 und 336 Stunden liegen.');
+    if(!Number.isInteger(payload.nachruecker_kurzfristig_ab_tage)||payload.nachruecker_kurzfristig_ab_tage<0||payload.nachruecker_kurzfristig_ab_tage>30)return showError('basarError','Die kurzfristige Nachrückregel muss zwischen 0 und 30 Tagen liegen.');
+    if(!['feste_frist','stunden','vor_ort'].includes(payload.nachruecker_kurzfristig_modus))return showError('basarError','Bitte eine gültige kurzfristige Nachrückregel auswählen.');
+    if(payload.nachruecker_kurzfristig_modus==='feste_frist' && (!Number.isInteger(payload.nachruecker_feste_tage_vorher)||payload.nachruecker_feste_tage_vorher<0||payload.nachruecker_feste_tage_vorher>30||!/^\d{2}:\d{2}$/.test(payload.nachruecker_feste_uhrzeit)))return showError('basarError','Bitte die feste Nachrückfrist vollständig angeben.');
+    if(payload.nachruecker_kurzfristig_modus==='stunden' && (!Number.isInteger(payload.nachruecker_kurzfristig_stunden)||payload.nachruecker_kurzfristig_stunden<1||payload.nachruecker_kurzfristig_stunden>168))return showError('basarError','Die kurzfristige Zahlungszeit muss zwischen 1 und 168 Stunden liegen.');
     const btn=$('saveBasarButton');btn.disabled=true;btn.textContent='Standort wird ermittelt …';
     try {
       const existing=id?basare.find(b=>Number(b.id)===Number(id)):null;

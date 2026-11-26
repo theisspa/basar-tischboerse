@@ -168,6 +168,14 @@
 <div class="field"><label for="zahlungsfristTage">Zahlungsfrist normal (Tage)</label><input id="zahlungsfristTage" max="365" min="0" required="" type="number"/></div>
 <div class="field"><label for="kurzfristigAbTage">Kurzfristige Buchung ab weniger als (Tage)</label><input id="kurzfristigAbTage" max="365" min="0" required="" type="number"/></div>
 <div class="field"><label for="kurzfristigeZahlungsfristTage">Zahlungsfrist bei kurzfristiger Buchung (Tage)</label><input id="kurzfristigeZahlungsfristTage" max="365" min="0" required="" type="number"/></div>
+<div class="field full" style="margin-top:10px;padding-top:14px;border-top:1px solid rgba(31,53,80,.12)"><strong style="display:block;margin-bottom:4px">Nachrücker / Warteliste</strong><span class="hint">Diese Regeln gelten erst, wenn du eine Person von der Warteliste nachrücken lässt.</span></div>
+<div class="field"><label for="nachrueckerStandardStunden">Normale Zahlungsfrist für Nachrücker (Stunden)</label><input id="nachrueckerStandardStunden" max="336" min="1" required type="number"/><span class="hint">Standard: 48 Stunden.</span></div>
+<div class="field"><label for="nachrueckerKurzfristigAbTage">Kurzfristige Nachrückregel ab (Tage vor Basar)</label><input id="nachrueckerKurzfristigAbTage" max="30" min="0" required type="number"/><span class="hint">Beispiel: 2 = ab zwei Kalendertagen vor dem Basar.</span></div>
+<div class="field"><label for="nachrueckerKurzfristigModus">Kurzfristige Zahlungsregel</label><select id="nachrueckerKurzfristigModus"><option value="feste_frist">Feste Frist vor dem Basar</option><option value="stunden">X Stunden nach dem Nachrücken</option><option value="vor_ort">Zahlung vor Ort</option></select></div>
+<div class="field" id="nachrueckerFixTageVorherField"><label for="nachrueckerFixTageVorher">Feste Frist: Tage vor Basar</label><input id="nachrueckerFixTageVorher" max="30" min="0" required type="number"/><span class="hint">1 = Vortag.</span></div>
+<div class="field" id="nachrueckerFixUhrzeitField"><label for="nachrueckerFixUhrzeit">Feste Frist: Uhrzeit</label><input id="nachrueckerFixUhrzeit" required type="time"/></div>
+<div class="field hidden" id="nachrueckerKurzfristigStundenField"><label for="nachrueckerKurzfristigStunden">Kurzfristige Zahlungszeit (Stunden)</label><input id="nachrueckerKurzfristigStunden" max="168" min="1" required type="number"/></div>
+<div class="field" id="nachrueckerFallbackField"><label for="nachrueckerFallback">Wenn die Zahlungsfrist nicht mehr möglich ist</label><select id="nachrueckerFallback"><option value="vor_ort">Zahlung vor Ort erlauben</option><option value="kein_nachruecken">Kein Nachrücken mehr zulassen</option></select><span class="hint">Greift z. B., wenn die feste Frist bereits vorbei ist oder X Stunden erst nach Veranstaltungsbeginn enden würden.</span></div>
 <div class="field"><label for="stornofristTage">Kostenlose Stornierung bis (Tage vor Termin)</label><input id="stornofristTage" max="365" min="0" required="" type="number"/></div>
 <div class="field"><label for="kuchennachgebuehr">Gebühr bei fehlender Kuchenspende (€)</label><input id="kuchennachgebuehr" min="0" required="" step="0.01" type="number"/></div>
 <div class="field"><label for="uebertragungErlaubt">Übertragung auf andere Person</label><select id="uebertragungErlaubt"><option value="true">Erlaubt nach Information an Veranstalter</option><option value="false">Nicht erlaubt</option></select></div>
@@ -252,19 +260,19 @@
 <div class="table-wrap">
 <table class="booking-table"><thead><tr><th>Buchungsnr.</th><th>Name</th><th>Tische</th><th>Bereich</th><th>Kuchen</th><th>Betrag</th><th>Zahlung</th><th>Frist</th><th>Status</th><th>Aktion</th></tr></thead><tbody id="bookingRows"><tr><td colspan="10">Buchungen werden geladen …</td></tr></tbody></table>
 </div>
-<p class="small">Offene Zahlungen werden nach Frist hervorgehoben: offen = orange, heute fällig = kräftig orange, überfällig = rot. Bei weiterhin offenen Zahlungen versendet das System automatisch nach 7 Tagen eine erste Zahlungserinnerung und 2 Tage vor Ablauf der Zahlungsfrist eine zweite Erinnerung. In der zweiten Erinnerung wird ausdrücklich darauf hingewiesen, dass die Tischreservierung nach Ablauf der Frist verfällt und der Tisch wieder freigegeben wird. Bereits als „Frist abgelaufen“ markierte Buchungen blockieren keine Tische mehr.</p>
+<p class="small">Offene Zahlungen werden nach Frist hervorgehoben: offen = orange, heute fällig = kräftig orange, überfällig = rot. Bei weiterhin offenen Zahlungen versendet das System automatisch nach 7 Tagen eine Zahlungserinnerung, sofern zuvor noch keine Erinnerung versendet wurde und die Zahlungsfrist noch läuft. Bereits als „Frist abgelaufen“ markierte Buchungen blockieren keine Tische mehr.</p>
 </section>
 <section class="card admin-section-card hidden" id="waitlistCard">
 <div class="card-head booking-card-head">
-<div><span class="eyebrow">WARTELISTE</span><h2>Nachrücker verwalten</h2><p>Wartelisteneinträge reservieren noch keinen Tisch. Sobald genug passende Tische frei sind, kannst du einen Teilnehmer manuell nachrücken lassen.</p></div>
-<div class="booking-head-actions"><button class="primary compact-action" id="openManualWaitlistButton" type="button">+ Person manuell auf Warteliste setzen</button><button class="secondary compact-action" id="refreshWaitlistButton" type="button">Aktualisieren</button></div>
+<div><span class="eyebrow">WARTELISTE</span><h2>Nachrücker verwalten</h2><p>Wartelisteneinträge reservieren noch keinen Tisch. Beim Nachrücken wird automatisch die für diesen Basar eingestellte Zahlungsregel angewendet.</p></div>
+<div class="booking-head-actions"><button class="secondary compact-action" id="refreshWaitlistButton" type="button">Aktualisieren</button></div>
 </div>
 <div class="form-error hidden" id="waitlistError" role="alert"></div>
 <div class="booking-result-meta"><span id="waitlistResultCount">–</span></div>
 <div class="table-wrap">
 <table class="booking-table"><thead><tr><th>Pos.</th><th>Warteliste</th><th>Name</th><th>Tische</th><th>Bereich</th><th>Kuchen</th><th>Eingang</th><th>Status</th><th>Aktion</th></tr></thead><tbody id="waitlistRows"><tr><td colspan="9">Warteliste wird geladen …</td></tr></tbody></table>
 </div>
-<p class="small"><strong>Nachrückregel:</strong> Beim Klick auf „Nachrücken lassen“ wird eine echte Buchung angelegt und der Teilnehmer erhält automatisch Vertrag und Zahlungsinformationen. Die Zahlungsfrist beträgt ab diesem Zeitpunkt exakt 48 Stunden. Wird nicht rechtzeitig bezahlt, läuft die Nachrückbuchung automatisch ab und der Tisch wird wieder frei.</p>
+<p class="small" id="waitlistRuleSummary"><strong>Nachrückregel:</strong> Die Zahlungsfrist richtet sich nach den Einstellungen dieses Basars. Zeitgebundene Nachrückbuchungen laufen nach Fristablauf automatisch ab; bei erlaubter Vor-Ort-Zahlung bleibt der Tisch reserviert.</p>
 </section>
 <section class="card admin-section-card hidden platform-admin-card" id="platformAdminCard">
 <div class="card-head platform-admin-head">
@@ -289,26 +297,6 @@
 </section>
 </section>
 </main>
-<div aria-labelledby="manualWaitlistTitle" aria-modal="true" class="modal hidden" id="manualWaitlistModal" role="dialog">
-<div class="modal-panel manual-booking-panel">
-<div class="modal-head"><div><span class="eyebrow">WARTELISTE</span><h2 id="manualWaitlistTitle">Person manuell auf Warteliste setzen</h2><p id="manualWaitlistBasarName" class="small"></p></div><button aria-label="Schließen" class="icon-button" id="closeManualWaitlistButton" type="button">×</button></div>
-<p>Der Eintrag erhält eine normale Wartelistenposition. Es wird kein Tisch reserviert. Du entscheidest später über „Nachrücken lassen“.</p>
-<form id="manualWaitlistForm">
-<div class="section-grid manual-booking-grid">
-<div class="field"><label for="waitlistFirstName">Vorname *</label><input id="waitlistFirstName" type="text" maxlength="80" required/></div>
-<div class="field"><label for="waitlistLastName">Nachname *</label><input id="waitlistLastName" type="text" maxlength="80" required/></div>
-<div class="field"><label for="waitlistEmail">E-Mail *</label><input id="waitlistEmail" type="email" maxlength="200" required/><span class="hint">Für die spätere Nachrückbestätigung und Zahlungsinformationen.</span></div>
-<div class="field"><label for="waitlistPhone">Telefon</label><input id="waitlistPhone" type="tel" maxlength="60"/></div>
-<div class="field"><label for="waitlistTables">Tische *</label><select id="waitlistTables" required><option value="1">1 Tisch</option><option value="2">2 Tische</option><option value="3">3 Tische</option></select></div>
-<div class="field"><label for="waitlistArea">Verkaufsbereich *</label><select id="waitlistArea" required></select></div>
-<div class="field"><label for="waitlistCake">Kuchenspende</label><select id="waitlistCake"><option value="false">Nein</option><option value="true">Ja</option></select></div>
-<div class="field"><label for="waitlistPayment">Zahlungsart beim Nachrücken *</label><select id="waitlistPayment" required></select></div>
-</div>
-<p class="small">Beim Speichern wird keine E-Mail versendet. Bitte informiere die Person über den Wartelistenplatz. Eine Zahlung wird erst beim Nachrücken fällig.</p>
-<div class="form-error hidden" id="manualWaitlistError" role="alert"></div>
-<div class="modal-actions"><button class="secondary" id="cancelManualWaitlistButton" type="button">Abbrechen</button><button class="primary" id="saveManualWaitlistButton" type="submit">Auf Warteliste setzen</button></div>
-</form></div></div>
-
 <div aria-labelledby="manualBookingModalTitle" aria-modal="true" class="modal hidden" id="manualBookingModal" role="dialog">
 <div class="modal-panel manual-booking-panel">
 <div class="modal-head"><div><span class="eyebrow">MANUELLE RESERVIERUNG</span><h2 id="manualBookingModalTitle">Kunde manuell eintragen</h2><p id="manualBookingBasarName" class="small">–</p></div><button aria-label="Schließen" class="icon-button" id="closeManualBookingModal" type="button">×</button></div>

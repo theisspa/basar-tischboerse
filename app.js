@@ -244,7 +244,7 @@
     }
     if (termsText) {
       termsText.innerHTML = waitlist
-        ? 'Ich akzeptiere die für den ausgewählten Basar angezeigten Teilnahmebedingungen des Veranstalters sowie die <a href="nutzungsbedingungen.html?v=297" rel="noopener noreferrer" target="_blank">Nutzungsbedingungen der Basar Tischbörse</a>. Mir ist bewusst, dass der Wartelisteneintrag noch keine Tischreservierung ist. Bei einem Nachrückangebot wird die Buchung verbindlich und die Zahlung innerhalb von 48 Stunden fällig.'
+        ? 'Ich akzeptiere die für den ausgewählten Basar angezeigten Teilnahmebedingungen des Veranstalters sowie die <a href="nutzungsbedingungen.html?v=297" rel="noopener noreferrer" target="_blank">Nutzungsbedingungen der Basar Tischbörse</a>. Mir ist bewusst, dass der Wartelisteneintrag noch keine Tischreservierung ist. Bei einem Nachrückangebot wird die Buchung verbindlich. Die konkrete Zahlungsfrist richtet sich nach den vom Veranstalter festgelegten Nachrückregeln und wird dir beim Nachrücken mitgeteilt. Kurzfristig kann auch Zahlung vor Ort vorgesehen sein.'
         : 'Ich akzeptiere die für den ausgewählten Basar angezeigten Teilnahmebedingungen des Veranstalters sowie die <a href="nutzungsbedingungen.html?v=297" rel="noopener noreferrer" target="_blank">Nutzungsbedingungen der Basar Tischbörse</a> und bestätige, dass die Buchung verbindlich ist.';
     }
     submit.disabled = loading || !paymentConfigured;
@@ -706,7 +706,7 @@
         $('confirmationTitle').textContent = 'Du stehst auf der Warteliste.';
         $('confirmationText').textContent = `${payload.p_vorname} ${payload.p_nachname}, dein Wunsch nach ${tables} Tisch${tables === 1 ? '' : 'en'} wurde auf die Warteliste gesetzt. Position im Bereich ${category}: ${waitlist.position}. Noch ist kein Tisch reserviert.`;
         $('bookingNumber').textContent = waitlist.wartelisten_nummer;
-        $('paymentInfo').textContent = 'Jetzt ist noch keine Zahlung erforderlich. Wenn der Veranstalter dich nachrücken lässt, erhältst du eine verbindliche Buchungsbestätigung. Ab diesem Zeitpunkt hast du 48 Stunden Zeit für die Zahlung.';
+        $('paymentInfo').textContent = 'Jetzt ist noch keine Zahlung erforderlich. Wenn der Veranstalter dich nachrücken lässt, erhältst du eine verbindliche Buchungsbestätigung mit deiner konkreten Zahlungsfrist. Kurz vor dem Basar kann der Veranstalter auch eine verkürzte Frist oder Zahlung vor Ort vorsehen.';
         $('pdfButton').classList.add('hidden');
         $('printButton').classList.add('hidden');
         $('externalPaypalButton').classList.add('hidden');
