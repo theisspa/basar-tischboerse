@@ -1,4 +1,4 @@
-// V29.14 - private Feedback-Umfragen nach Veranstaltungsende.
+// V29.14.1 - Feedback-Hotfix: sichtbarer Speicherstatus + robuste Edge-Function-Fehlerausgabe.
 (() => {
   'use strict';
   const config = window.BASAR_CONFIG;
@@ -1555,7 +1555,7 @@ ${humanizeError(error)}`);
       feedbackState=null; card?.classList.add('hidden'); nav?.classList.add('hidden'); return;
     }
     card?.classList.remove('hidden'); nav?.classList.remove('hidden');
-    clearError('feedbackError'); $('feedbackSuccess')?.classList.add('hidden');
+    clearError('feedbackError'); $('feedbackSuccess')?.classList.add('hidden'); $('feedbackSaveStatus')?.classList.add('hidden');
     const {data,error}=await supabase.rpc('get_feedback_admin',{p_basar_id:selectedBasarId});
     if(error){showError('feedbackError',humanizeError(error));return;}
     feedbackState=data || {survey:null,stats:{},responses:[]};
@@ -1573,7 +1573,7 @@ ${humanizeError(error)}`);
   }
 
   async function saveFeedbackSurvey(showMessage=true) {
-    clearError('feedbackError'); $('feedbackSuccess')?.classList.add('hidden');
+    clearError('feedbackError'); $('feedbackSuccess')?.classList.add('hidden'); $('feedbackSaveStatus')?.classList.add('hidden');
     const intro=String($('feedbackIntro').value||'').trim();
     const questions=feedbackQuestionsFromForm();
     if(intro.length<10) return showError('feedbackError','Bitte einen etwas ausführlicheren Einleitungstext eingeben.');
@@ -1585,8 +1585,43 @@ ${humanizeError(error)}`);
     });
     if(error){showError('feedbackError',humanizeError(error));return null;}
     await loadFeedback();
-    if(showMessage){$('feedbackSuccess').textContent='Umfrage gespeichert.';$('feedbackSuccess').classList.remove('hidden');}
+    if(showMessage){
+      const status=$('feedbackSaveStatus');
+      if(status){ status.textContent='Gespeichert ✓'; status.classList.remove('hidden'); }
+    }
     return data;
+  }
+
+  async function feedbackFunctionErrorMessage(error) {
+    let message = error?.message || String(error || 'Unbekannter Fehler.');
+    const response = error?.context;
+    if (response && typeof response.clone === 'function') {
+      try {
+        const copy = response.clone();
+        const payload = await copy.json();
+        if (payload?.error) message = payload.error;
+        else if (payload?.message) message = payload.message;
+      } catch {
+        try {
+          const copy = response.clone();
+          const text = await copy.text();
+          if (text) message = text;
+        } catch { /* keine lesbare Response */ }
+      }
+    }
+    return humanizeError({message});
+  }
+
+  async function invokeFeedbackFunction(mode) {
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !session?.access_token) throw new Error('Deine Anmeldung ist abgelaufen. Bitte melde dich erneut an.');
+    const { data, error } = await supabase.functions.invoke('send-feedback-survey', {
+      body: { mode, basar_id: selectedBasarId },
+      headers: { Authorization: `Bearer ${session.access_token}` }
+    });
+    if (error) throw new Error(await feedbackFunctionErrorMessage(error));
+    if (data?.error) throw new Error(data.error);
+    return data || {};
   }
 
   async function sendFeedbackInvitations() {
@@ -1595,8 +1630,7 @@ ${humanizeError(error)}`);
     if(!window.confirm('Feedback-Umfrage jetzt an alle gültigen Teilnehmer mit E-Mail-Adresse senden?\n\nStornierte und abgelaufene Buchungen werden nicht angeschrieben.'))return;
     const button=$('sendFeedbackInvitationsButton'); const old=button.textContent; button.disabled=true;button.textContent='Einladungen werden versendet …';
     try{
-      const {data,error}=await supabase.functions.invoke('send-feedback-survey',{body:{mode:'send_all',basar_id:selectedBasarId}});
-      if(error)throw error;if(data?.error)throw new Error(data.error);
+      const data=await invokeFeedbackFunction('send_all');
       window.alert(`Feedback-Versand abgeschlossen.\n\nNeu versendet: ${data.sent||0}\nBereits versendet: ${data.skipped||0}\nOhne E-Mail: ${data.no_email||0}\nFehler: ${data.errors||0}`);
       await loadFeedback();
     }catch(error){console.error(error);showError('feedbackError',humanizeError(error));}
@@ -1609,8 +1643,7 @@ ${humanizeError(error)}`);
     if(!window.confirm('Jetzt alle fälligen einmaligen Erinnerungen senden? Es werden nur Teilnehmer ohne Antwort angeschrieben, deren Erinnerungsfrist erreicht ist.'))return;
     const button=$('sendFeedbackReminderButton');const old=button.textContent;button.disabled=true;button.textContent='Erinnerungen werden versendet …';
     try{
-      const {data,error}=await supabase.functions.invoke('send-feedback-survey',{body:{mode:'remind_due',basar_id:selectedBasarId}});
-      if(error)throw error;if(data?.error)throw new Error(data.error);
+      const data=await invokeFeedbackFunction('remind_due');
       window.alert(`Erinnerungen abgeschlossen.\n\nVersendet: ${data.sent||0}\nNoch nicht fällig / bereits erledigt: ${data.skipped||0}\nFehler: ${data.errors||0}`);
       await loadFeedback();
     }catch(error){console.error(error);showError('feedbackError',humanizeError(error));}
