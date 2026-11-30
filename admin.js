@@ -1,4 +1,4 @@
-// V29.10 - zweite automatische Zahlungserinnerung 2 Tage vor Zahlungsfrist.
+// V29.14 - private Feedback-Umfragen nach Veranstaltungsende.
 (() => {
   'use strict';
   const config = window.BASAR_CONFIG;
@@ -19,6 +19,17 @@
   let profileExists = false, onboardingMode = false, profileSnapshot = null;
   let isPlatformAdmin = false, platformAccounts = [];
   let basarFormDirty = false;
+  let feedbackState = null;
+  const FEEDBACK_STANDARD_QUESTIONS = [
+    { id:'gesamt', type:'rating', label:'Wie zufrieden warst du insgesamt?' },
+    { id:'organisation', type:'rating', label:'Wie zufrieden warst du mit Organisation und Ablauf?' },
+    { id:'buchung', type:'rating', label:'Wie fandest du Anmeldung und Buchung?' },
+    { id:'tischaufteilung', type:'rating', label:'Wie fandest du Tischaufteilung und Platzangebot?' },
+    { id:'kommunikation', type:'rating', label:'Wie fandest du die Kommunikation vor dem Basar?' },
+    { id:'gefallen', type:'text', label:'Was hat dir besonders gut gefallen?' },
+    { id:'verbessern', type:'text', label:'Was sollten wir beim nächsten Mal verbessern?' },
+    { id:'wieder', type:'choice', label:'Würdest du wieder teilnehmen?', options:['Ja','Vielleicht','Nein'] }
+  ];
 
   function isBasarEditorOpen() {
     const card = $('basarFormCard');
@@ -351,8 +362,9 @@
     $('selectedBasarCard').classList.remove('hidden'); $('bookingCard').classList.remove('hidden'); $('waitlistCard')?.classList.remove('hidden');
     $('dashboardTitle').textContent=basar.name; const visibility = basar.veroeffentlicht && isApprovedOrganizer() ? (basar.aktiv ? 'Öffentlich' : 'Veröffentlicht, aber inaktiv') : (approvalStatus()==='gesperrt' ? 'Nicht sichtbar · Konto gesperrt' : basar.veroeffentlicht ? 'Wartet auf Freigabe' : 'Entwurf'); $('dashboardDetails').textContent=`${formatDate(basar.veranstaltungsdatum)} · ${basar.ort||''}`.replace(/ · $/,'')+` · ${visibility}`; $('dashboardTotal').textContent=basar.max_tische;
     await loadBookings();
+    await loadFeedback();
   }
-  function clearSelectedBasar(){ $('selectedBasarCard').classList.add('hidden'); $('bookingCard').classList.add('hidden'); $('waitlistCard')?.classList.add('hidden'); waitlist=[]; }
+  function clearSelectedBasar(){ $('selectedBasarCard').classList.add('hidden'); $('bookingCard').classList.add('hidden'); $('waitlistCard')?.classList.add('hidden'); $('feedbackCard')?.classList.add('hidden'); $('feedbackNavLink')?.classList.add('hidden'); feedbackState=null; waitlist=[]; }
 
   async function loadBookings() {
     clearError('dashboardError');
@@ -1453,6 +1465,169 @@ ${humanizeError(error)}`);
     finally{btn.disabled=false;btn.textContent='Basar speichern';}
   }
 
+  function feedbackBasarHasEnded(basar) {
+    if (!basar?.veranstaltungsdatum) return false;
+    const time = String(basar.verkauf_bis || '23:59').slice(0,5);
+    const end = new Date(`${basar.veranstaltungsdatum}T${time}:00`);
+    return Number.isFinite(end.getTime()) && Date.now() >= end.getTime();
+  }
+
+  function feedbackDefaultIntro() {
+    return 'Vielen Dank, dass du bei unserem Basar dabei warst. Wir freuen uns über dein ehrliches Feedback und möchten damit den nächsten Basar noch besser machen.';
+  }
+
+  function feedbackRenderQuestionControls() {
+    const box = $('feedbackStandardQuestions');
+    if (!box || box.dataset.ready === '1') return;
+    box.innerHTML = FEEDBACK_STANDARD_QUESTIONS.map(q => `<label class="feedback-question-toggle"><input id="feedbackQ_${escapeHtml(q.id)}" type="checkbox" checked/><span>${escapeHtml(q.label)}</span></label>`).join('');
+    box.dataset.ready='1';
+  }
+
+  function feedbackQuestionsFromForm() {
+    const questions = FEEDBACK_STANDARD_QUESTIONS.map(q => ({...q, enabled: !!$(`feedbackQ_${q.id}`)?.checked}));
+    [1,2,3].forEach(i => {
+      const label = String($(`feedbackCustom${i}`)?.value || '').trim();
+      if (label) questions.push({id:`custom${i}`,type:'text',label,enabled:true,custom:true});
+    });
+    return questions.filter(q=>q.enabled);
+  }
+
+  function feedbackApplySurveyToForm(survey) {
+    feedbackRenderQuestionControls();
+    const questions = Array.isArray(survey?.fragen) ? survey.fragen : FEEDBACK_STANDARD_QUESTIONS.map(q=>({...q,enabled:true}));
+    $('feedbackIntro').value = survey?.einleitung || feedbackDefaultIntro();
+    $('feedbackAnonymous').checked = survey?.anonym !== false;
+    $('feedbackReminderEnabled').checked = survey?.erinnerung_aktiv !== false;
+    $('feedbackReminderDays').value = Number(survey?.erinnerung_nach_tagen || 3);
+    const byId = new Map(questions.map(q=>[q.id,q]));
+    FEEDBACK_STANDARD_QUESTIONS.forEach(q=>{ const el=$(`feedbackQ_${q.id}`); if(el) el.checked = byId.get(q.id)?.enabled !== false && byId.has(q.id); });
+    [1,2,3].forEach(i=>{ const q=questions.find(x=>x.id===`custom${i}`); if($(`feedbackCustom${i}`)) $(`feedbackCustom${i}`).value=q?.label || ''; });
+    const locked = !!survey && survey.status !== 'entwurf';
+    const editor = $('feedbackEditor');
+    editor?.classList.toggle('feedback-locked',locked);
+    editor?.querySelectorAll('textarea,input').forEach(el=>{ el.disabled=locked; });
+    $('saveFeedbackSurveyButton').disabled=locked;
+    $('saveFeedbackSurveyButton').textContent=locked?'Umfrage bereits versendet':'Umfrage speichern';
+    $('sendFeedbackInvitationsButton').textContent=locked?'Noch nicht angeschriebene Teilnehmer senden':'Umfrage an Teilnehmer senden';
+    $('sendFeedbackReminderButton').disabled=!locked || !survey?.erinnerung_aktiv;
+  }
+
+  function feedbackRenderResults() {
+    const state=feedbackState || {};
+    const survey=state.survey;
+    const stats=state.stats || {};
+    const responses=Array.isArray(state.responses)?state.responses:[];
+    $('feedbackInvitedCount').textContent=Number(stats.invited||0);
+    $('feedbackSentCount').textContent=Number(stats.sent||0);
+    $('feedbackAnsweredCount').textContent=Number(stats.answered||0);
+    const sent=Number(stats.sent||0), answered=Number(stats.answered||0);
+    $('feedbackResponseRate').textContent=sent?`${Math.round(answered/sent*100)} %`:'0 %';
+    const questions=Array.isArray(survey?.fragen)?survey.fragen:[];
+    const summary=[];
+    for (const q of questions) {
+      if (q.type==='rating') {
+        const vals=responses.map(r=>Number(r?.answers?.[q.id])).filter(v=>v>=1&&v<=5);
+        if(vals.length) summary.push(`<tr><th>${escapeHtml(q.label)}</th><td><strong>${(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1).replace('.',',')} / 5</strong> <span class="hint">(${vals.length} Antworten)</span></td></tr>`);
+      } else if(q.type==='choice') {
+        const counts={}; responses.forEach(r=>{const v=String(r?.answers?.[q.id]||'').trim();if(v)counts[v]=(counts[v]||0)+1;});
+        const parts=(q.options||['Ja','Vielleicht','Nein']).map(o=>`${escapeHtml(o)}: ${counts[o]||0}`).join(' · ');
+        if(Object.keys(counts).length) summary.push(`<tr><th>${escapeHtml(q.label)}</th><td>${parts}</td></tr>`);
+      }
+    }
+    $('feedbackSummary').innerHTML=summary.length?`<div class="table-wrap"><table class="feedback-summary-table"><tbody>${summary.join('')}</tbody></table></div>`:'';
+    const results=$('feedbackResults');
+    if(!responses.length){results.innerHTML='<div class="empty-state">Noch keine Antworten vorhanden.</div>';return;}
+    results.innerHTML=responses.map((r,index)=>{
+      const who=r.participant?.name ? `${escapeHtml(r.participant.name)}${r.participant.booking_number?` · ${escapeHtml(r.participant.booking_number)}`:''}` : `Anonyme Antwort ${responses.length-index}`;
+      const answerRows=questions.map(q=>{
+        const value=r?.answers?.[q.id]; if(value===undefined||value===null||String(value).trim()==='')return '';
+        const shown=q.type==='rating'?`${escapeHtml(value)} / 5`:escapeHtml(value);
+        return `<div style="margin-top:8px"><strong>${escapeHtml(q.label)}</strong><p>${shown}</p></div>`;
+      }).join('');
+      return `<article class="feedback-result-card"><div><strong>${who}</strong><span class="hint"> · ${escapeHtml(formatDateTime(r.submitted_at))}</span></div>${answerRows}</article>`;
+    }).join('');
+  }
+
+  async function loadFeedback() {
+    const basar=basare.find(b=>Number(b.id)===Number(selectedBasarId));
+    const card=$('feedbackCard'), nav=$('feedbackNavLink');
+    if(!basar || !feedbackBasarHasEnded(basar)){
+      feedbackState=null; card?.classList.add('hidden'); nav?.classList.add('hidden'); return;
+    }
+    card?.classList.remove('hidden'); nav?.classList.remove('hidden');
+    clearError('feedbackError'); $('feedbackSuccess')?.classList.add('hidden');
+    const {data,error}=await supabase.rpc('get_feedback_admin',{p_basar_id:selectedBasarId});
+    if(error){showError('feedbackError',humanizeError(error));return;}
+    feedbackState=data || {survey:null,stats:{},responses:[]};
+    feedbackApplySurveyToForm(feedbackState.survey);
+    feedbackRenderResults();
+    const s=feedbackState.survey;
+    $('feedbackAvailabilityText').textContent=s?.status==='versendet'
+      ? `Umfrage versendet${s.versendet_at?` am ${formatDateTime(s.versendet_at)}`:''}. Die Konfiguration ist jetzt festgeschrieben.`
+      : 'Der Basar ist beendet. Du kannst die Umfrage jetzt vorbereiten und anschließend an gültige Teilnehmer senden.';
+    $('feedbackSendHint').textContent=!s
+      ? 'Versendet wird nur an gültige Buchungen mit E-Mail-Adresse. Stornierte und abgelaufene Buchungen werden ausgeschlossen.'
+      : s.erinnerung_aktiv
+        ? `Erinnerung: einmalig nach ${Number(s.erinnerung_nach_tagen||3)} Tagen an Teilnehmer ohne Antwort. Du kannst fällige Erinnerungen über den Button versenden.`
+        : 'Es ist keine Feedback-Erinnerung aktiviert.';
+  }
+
+  async function saveFeedbackSurvey(showMessage=true) {
+    clearError('feedbackError'); $('feedbackSuccess')?.classList.add('hidden');
+    const intro=String($('feedbackIntro').value||'').trim();
+    const questions=feedbackQuestionsFromForm();
+    if(intro.length<10) return showError('feedbackError','Bitte einen etwas ausführlicheren Einleitungstext eingeben.');
+    if(!questions.length) return showError('feedbackError','Bitte mindestens eine Frage aktivieren.');
+    const days=Number($('feedbackReminderDays').value||3);
+    const {data,error}=await supabase.rpc('save_feedback_survey',{
+      p_basar_id:selectedBasarId,p_einleitung:intro,p_anonym:$('feedbackAnonymous').checked,p_fragen:questions,
+      p_erinnerung_aktiv:$('feedbackReminderEnabled').checked,p_erinnerung_nach_tagen:days
+    });
+    if(error){showError('feedbackError',humanizeError(error));return null;}
+    await loadFeedback();
+    if(showMessage){$('feedbackSuccess').textContent='Umfrage gespeichert.';$('feedbackSuccess').classList.remove('hidden');}
+    return data;
+  }
+
+  async function sendFeedbackInvitations() {
+    clearError('feedbackError');
+    if(!feedbackState?.survey){const saved=await saveFeedbackSurvey(false);if(!saved)return;}
+    if(!window.confirm('Feedback-Umfrage jetzt an alle gültigen Teilnehmer mit E-Mail-Adresse senden?\n\nStornierte und abgelaufene Buchungen werden nicht angeschrieben.'))return;
+    const button=$('sendFeedbackInvitationsButton'); const old=button.textContent; button.disabled=true;button.textContent='Einladungen werden versendet …';
+    try{
+      const {data,error}=await supabase.functions.invoke('send-feedback-survey',{body:{mode:'send_all',basar_id:selectedBasarId}});
+      if(error)throw error;if(data?.error)throw new Error(data.error);
+      window.alert(`Feedback-Versand abgeschlossen.\n\nNeu versendet: ${data.sent||0}\nBereits versendet: ${data.skipped||0}\nOhne E-Mail: ${data.no_email||0}\nFehler: ${data.errors||0}`);
+      await loadFeedback();
+    }catch(error){console.error(error);showError('feedbackError',humanizeError(error));}
+    finally{button.disabled=false;button.textContent=feedbackState?.survey?.status==='versendet'?'Noch nicht angeschriebene Teilnehmer senden':old;}
+  }
+
+  async function sendFeedbackReminder() {
+    clearError('feedbackError');
+    if(!feedbackState?.survey?.erinnerung_aktiv)return;
+    if(!window.confirm('Jetzt alle fälligen einmaligen Erinnerungen senden? Es werden nur Teilnehmer ohne Antwort angeschrieben, deren Erinnerungsfrist erreicht ist.'))return;
+    const button=$('sendFeedbackReminderButton');const old=button.textContent;button.disabled=true;button.textContent='Erinnerungen werden versendet …';
+    try{
+      const {data,error}=await supabase.functions.invoke('send-feedback-survey',{body:{mode:'remind_due',basar_id:selectedBasarId}});
+      if(error)throw error;if(data?.error)throw new Error(data.error);
+      window.alert(`Erinnerungen abgeschlossen.\n\nVersendet: ${data.sent||0}\nNoch nicht fällig / bereits erledigt: ${data.skipped||0}\nFehler: ${data.errors||0}`);
+      await loadFeedback();
+    }catch(error){console.error(error);showError('feedbackError',humanizeError(error));}
+    finally{button.disabled=false;button.textContent=old;}
+  }
+
+  function exportFeedbackCsv() {
+    const survey=feedbackState?.survey, responses=feedbackState?.responses||[];
+    if(!survey||!responses.length)return window.alert('Es sind noch keine Feedback-Antworten vorhanden.');
+    const questions=Array.isArray(survey.fragen)?survey.fragen:[];
+    const headers=['Eingang']; if(!survey.anonym)headers.push('Name','Buchungsnummer'); headers.push(...questions.map(q=>q.label));
+    const esc=v=>`"${String(v??'').replaceAll('"','""')}"`;
+    const rows=[headers.map(esc).join(';')];
+    responses.forEach(r=>{const row=[formatDateTime(r.submitted_at)];if(!survey.anonym)row.push(r.participant?.name||'',r.participant?.booking_number||'');questions.forEach(q=>row.push(r?.answers?.[q.id]??''));rows.push(row.map(esc).join(';'));});
+    const blob=new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`feedback-${selectedBasarId}.csv`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  }
+
   async function loadPlatformAdminState() {
     isPlatformAdmin = false; platformAccounts = [];
     try {
@@ -1564,7 +1739,7 @@ ${humanizeError(error)}`);
     if (profileExists) await loadBasare();
     await loadPlatformAdminState();
   }
-  async function logout(){await supabase.auth.signOut();currentUser=null;profileExists=false;onboardingMode=false;isPlatformAdmin=false;platformAccounts=[];selectedBasarId=null;basare=[];bookings=[];allBookings=[];profileSnapshot=null;$('dashboard').classList.add('hidden');$('loginCard').classList.remove('hidden');$('topLogoutButton').classList.add('hidden');$('adminNav').classList.add('hidden');$('platformNavLink').classList.add('hidden');$('platformAdminCard').classList.add('hidden');$('deleteCurrentBasarButton').classList.add('hidden');$('accountStatusBanner').classList.add('hidden');$('loginForm').reset();$('registerForm').reset();setAuthMode('login');}
+  async function logout(){await supabase.auth.signOut();currentUser=null;profileExists=false;onboardingMode=false;isPlatformAdmin=false;platformAccounts=[];selectedBasarId=null;basare=[];bookings=[];allBookings=[];feedbackState=null;profileSnapshot=null;$('dashboard').classList.add('hidden');$('loginCard').classList.remove('hidden');$('topLogoutButton').classList.add('hidden');$('adminNav').classList.add('hidden');$('platformNavLink').classList.add('hidden');$('platformAdminCard').classList.add('hidden');$('deleteCurrentBasarButton').classList.add('hidden');$('accountStatusBanner').classList.add('hidden');$('loginForm').reset();$('registerForm').reset();setAuthMode('login');}
 
   $('loginForm').addEventListener('submit',async e=>{e.preventDefault();clearError('loginError');$('loginButton').disabled=true;$('loginButton').textContent='Anmeldung läuft …';const {error}=await supabase.auth.signInWithPassword({email:$('loginEmail').value.trim(),password:$('loginPassword').value});$('loginButton').disabled=false;$('loginButton').textContent='Anmelden';if(error)return showError('loginError','Anmeldung fehlgeschlagen. Bitte E-Mail-Adresse, Passwort und ggf. die E-Mail-Bestätigung prüfen.');try{await showDashboard();}catch(err){console.error(err);showError('loginError',humanizeError(err));}});
 
@@ -1608,6 +1783,12 @@ ${humanizeError(error)}`);
   $('bookingEditArea').addEventListener('change',updateBookingEditPreview);
   $('bookingEditCake').addEventListener('change',updateBookingEditPreview);
   $('specialDiscountAmount').addEventListener('input',updateSpecialDiscountPreview);
+  feedbackRenderQuestionControls();
+  $('saveFeedbackSurveyButton')?.addEventListener('click',()=>saveFeedbackSurvey(true));
+  $('sendFeedbackInvitationsButton')?.addEventListener('click',sendFeedbackInvitations);
+  $('sendFeedbackReminderButton')?.addEventListener('click',sendFeedbackReminder);
+  $('exportFeedbackCsvButton')?.addEventListener('click',exportFeedbackCsv);
+  $('refreshFeedbackButton')?.addEventListener('click',()=>loadFeedback().catch(e=>showError('feedbackError',humanizeError(e))));
   $('platformStatusFilter').addEventListener('change',renderPlatformAccounts); $('refreshPlatformButton').addEventListener('click',()=>loadPlatformAccounts().catch(e=>showError('platformError',humanizeError(e))));
   document.addEventListener('click', async e=>{ const btn=e.target.closest('[data-platform-action]'); if(!btn)return; const action=btn.dataset.platformAction; if(action==='delete-basar'){ await deleteBasarAsPlatformAdmin(Number(btn.dataset.basarId), btn.dataset.basarName || 'Basar'); return; } const status=action==='approve'?'freigegeben':action==='block'?'gesperrt':'ausstehend'; await changePlatformStatus(btn.dataset.userId,status); });
   supabase.auth.onAuthStateChange((event,session)=>{

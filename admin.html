@@ -6,7 +6,9 @@
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>Veranstalterbereich | Basar Tischbörse</title>
 <link href="styles.css?v=290" rel="stylesheet"/>
-<meta content="Geschützter Veranstalterbereich der Basar Tischbörse." name="description"/><meta content="noindex,nofollow,noarchive" name="robots"/><meta content="noindex,nofollow,noarchive" name="googlebot"/><meta content="#fbf5ea" name="theme-color"/><meta content="Basar Tischbörse" name="application-name"/><meta content="Basar Tischbörse" name="apple-mobile-web-app-title"/><link href="favicon-v285.png" rel="icon" type="image/png"/><link href="favicon-v285.png" rel="apple-touch-icon"/><link href="site.webmanifest" rel="manifest"/><link crossorigin="anonymous" href="https://cdn.jsdelivr.net" rel="preconnect"/><link crossorigin="anonymous" href="https://byvvsockfobnrqzkxvap.supabase.co" rel="preconnect"/></head>
+<meta content="Geschützter Veranstalterbereich der Basar Tischbörse." name="description"/><meta content="noindex,nofollow,noarchive" name="robots"/><meta content="noindex,nofollow,noarchive" name="googlebot"/><meta content="#fbf5ea" name="theme-color"/><meta content="Basar Tischbörse" name="application-name"/><meta content="Basar Tischbörse" name="apple-mobile-web-app-title"/><link href="favicon-v285.png" rel="icon" type="image/png"/><link href="favicon-v285.png" rel="apple-touch-icon"/><link href="site.webmanifest" rel="manifest"/><link crossorigin="anonymous" href="https://cdn.jsdelivr.net" rel="preconnect"/><link crossorigin="anonymous" href="https://byvvsockfobnrqzkxvap.supabase.co" rel="preconnect"/><style>
+.feedback-question-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}.feedback-question-toggle{display:flex;gap:9px;align-items:flex-start;padding:10px 12px;border:1px solid #e3d8c8;border-radius:10px;background:#fffdf9}.feedback-question-toggle input{margin-top:3px}.feedback-result-list{display:grid;gap:10px;margin-top:12px}.feedback-result-card{border:1px solid #e3d8c8;border-radius:12px;padding:12px 14px;background:#fffdf9}.feedback-result-card strong{color:#1f3550}.feedback-result-card p{margin:6px 0 0;white-space:pre-wrap}.feedback-metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}.feedback-metric{border:1px solid #e3d8c8;border-radius:12px;padding:12px;background:#fffdf9}.feedback-metric span{display:block;font-size:12px;color:#68717a}.feedback-metric strong{display:block;font-size:22px;color:#1f3550;margin-top:4px}.feedback-summary-table{width:100%;border-collapse:collapse}.feedback-summary-table td,.feedback-summary-table th{padding:8px 10px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}.feedback-summary-table th{color:#1f3550}.feedback-locked{opacity:.72}.feedback-custom-grid{display:grid;grid-template-columns:1fr;gap:9px}.feedback-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}@media(max-width:760px){.feedback-question-grid,.feedback-metric-grid{grid-template-columns:1fr}}
+</style></head>
 <body class="admin-page">
 <header class="admin-site-header">
 <div class="container admin-header-inner">
@@ -17,6 +19,7 @@
 <a href="#dashboardOverview">Dashboard</a>
 <a href="#basarListCard">Basare</a>
 <a href="#bookingCard">Buchungen</a>
+<a class="hidden" href="#feedbackCard" id="feedbackNavLink">Feedback</a>
 <a href="#profileCard">Profil</a>
 <a class="hidden" href="#platformAdminCard" id="platformNavLink">Plattform</a>
 </nav>
@@ -274,6 +277,45 @@
 </div>
 <p class="small" id="waitlistRuleSummary"><strong>Nachrückregel:</strong> Die Zahlungsfrist richtet sich nach den Einstellungen dieses Basars. Zeitgebundene Nachrückbuchungen laufen nach Fristablauf automatisch ab; bei erlaubter Vor-Ort-Zahlung bleibt der Tisch reserviert.</p>
 </section>
+<section class="card admin-section-card hidden" id="feedbackCard">
+<div class="card-head booking-card-head">
+<div><span class="eyebrow">FEEDBACK &amp; UMFRAGE</span><h2>Teilnehmer-Feedback</h2><p id="feedbackAvailabilityText">Nach Veranstaltungsende kannst du allen gültigen Teilnehmern eine private Feedback-Umfrage senden.</p></div>
+<div class="booking-head-actions"><button class="secondary compact-action" id="refreshFeedbackButton" type="button">Aktualisieren</button></div>
+</div>
+<div class="form-error hidden" id="feedbackError" role="alert"></div>
+<div class="form-success hidden" id="feedbackSuccess" role="status"></div>
+<div id="feedbackEditor">
+<div class="section-grid">
+<div class="field full"><label for="feedbackIntro">Eigener Einleitungstext</label><textarea id="feedbackIntro" maxlength="4000" rows="4" placeholder="Vielen Dank, dass du bei unserem Basar dabei warst …"></textarea><span class="hint">Dieser Text erscheint in der E-Mail und oberhalb der Umfrage.</span></div>
+<div class="field full"><label class="checkbox-row" for="feedbackAnonymous"><input id="feedbackAnonymous" type="checkbox" checked/><span><strong>Antworten anonym anzeigen</strong><br><span class="hint">Empfohlen: Der persönliche Link verhindert Mehrfachantworten, ohne den Namen in der Auswertung zu zeigen.</span></span></label></div>
+<div class="field full"><strong>Standardfragen</strong><span class="hint">Du kannst einzelne Fragen deaktivieren.</span></div>
+<div class="field full"><div class="feedback-question-grid" id="feedbackStandardQuestions"></div></div>
+<div class="field full"><strong>Eigene Fragen</strong><span class="hint">Optional bis zu 3 zusätzliche Freitextfragen.</span></div>
+<div class="field full"><div class="feedback-custom-grid">
+<input id="feedbackCustom1" maxlength="250" placeholder="Eigene Frage 1 (optional)"/>
+<input id="feedbackCustom2" maxlength="250" placeholder="Eigene Frage 2 (optional)"/>
+<input id="feedbackCustom3" maxlength="250" placeholder="Eigene Frage 3 (optional)"/>
+</div></div>
+<div class="field"><label class="checkbox-row" for="feedbackReminderEnabled"><input id="feedbackReminderEnabled" type="checkbox" checked/><span>Einmalige Erinnerung erlauben</span></label></div>
+<div class="field"><label for="feedbackReminderDays">Erinnerung nach Tagen</label><input id="feedbackReminderDays" min="1" max="30" type="number" value="3"/><span class="hint">Nur Teilnehmer ohne Antwort erhalten genau eine Erinnerung.</span></div>
+</div>
+<div class="feedback-actions">
+<button class="secondary" id="saveFeedbackSurveyButton" type="button">Umfrage speichern</button>
+<button class="primary" id="sendFeedbackInvitationsButton" type="button">Umfrage an Teilnehmer senden</button>
+<button class="secondary" id="sendFeedbackReminderButton" type="button">Fällige Erinnerung jetzt senden</button>
+<button class="secondary" id="exportFeedbackCsvButton" type="button">Auswertung als CSV</button>
+</div>
+<p class="small" id="feedbackSendHint">Versendet wird nur an Buchungen mit E-Mail-Adresse, die nicht storniert oder abgelaufen sind. Die Ergebnisse sind nicht öffentlich.</p>
+</div>
+<div class="feedback-metric-grid">
+<div class="feedback-metric"><span>Einladungen</span><strong id="feedbackInvitedCount">0</strong></div>
+<div class="feedback-metric"><span>Versendet</span><strong id="feedbackSentCount">0</strong></div>
+<div class="feedback-metric"><span>Antworten</span><strong id="feedbackAnsweredCount">0</strong></div>
+<div class="feedback-metric"><span>Rücklaufquote</span><strong id="feedbackResponseRate">0 %</strong></div>
+</div>
+<div id="feedbackSummary"></div>
+<div class="feedback-result-list" id="feedbackResults"><div class="empty-state">Noch keine Antworten vorhanden.</div></div>
+</section>
 <section class="card admin-section-card hidden platform-admin-card" id="platformAdminCard">
 <div class="card-head platform-admin-head">
 <div><span class="eyebrow">PLATTFORMVERWALTUNG</span><h2>Veranstalter-Freigaben</h2><p>Neue Veranstalter prüfen, freigeben oder bei Bedarf sperren. Plattformadmins können einzelne Basare außerdem dauerhaft löschen. Nur freigegebene Veranstalter können Basare öffentlich veröffentlichen.</p></div>
@@ -366,6 +408,6 @@
 </footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js?v=292"></script>
-<script src="admin.js?v=29131"></script>
+<script src="admin.js?v=2914"></script>
 </body>
 </html>
